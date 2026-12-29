@@ -35,6 +35,7 @@ class AppProfileMonitorService : Service() {
     private var isMonitoring = false
     private var pendingSwitchRunnable: Runnable? = null
     private var hasOriginalProfile = false
+    private var isAppProfileApplied = false
     private var lastProfileChangeTime: Long = 0
     private var lastEventQueryTime: Long = 0
 
@@ -84,10 +85,15 @@ class AppProfileMonitorService : Service() {
         val persisted = prefs.getInt(PREF_ORIGINAL_PROFILE, -1)
         if (persisted >= 0) {
             originalProfile = persisted
+            isAppProfileApplied = prefs.getBoolean(PREF_APP_PROFILE_APPLIED, false)
             DolbyConstants.dlog(TAG, "Recovered original profile from prefs: $originalProfile")
         } else {
             originalProfile = prefs.getString(DolbyConstants.PREF_PROFILE, "0")?.toIntOrNull() ?: 0
-            prefs.edit().putInt(PREF_ORIGINAL_PROFILE, originalProfile).apply()
+            isAppProfileApplied = false
+            prefs.edit()
+                .putInt(PREF_ORIGINAL_PROFILE, originalProfile)
+                .putBoolean(PREF_APP_PROFILE_APPLIED, false)
+                .apply()
             DolbyConstants.dlog(TAG, "Captured original profile: $originalProfile")
         }
         hasOriginalProfile = true
@@ -103,7 +109,7 @@ class AppProfileMonitorService : Service() {
 
     private fun stopMonitoring() {
         getSharedPreferences("dolby_prefs", Context.MODE_PRIVATE)
-            .edit().remove(PREF_ORIGINAL_PROFILE).apply()
+            .edit().remove(PREF_ORIGINAL_PROFILE).remove(PREF_APP_PROFILE_APPLIED).apply()
 
         if (isMonitoring) {
             isMonitoring = false
@@ -114,7 +120,7 @@ class AppProfileMonitorService : Service() {
                 pendingSwitchRunnable = null
             }
             
-            if (hasOriginalProfile && originalProfile >= 0) {
+            if (isAppProfileApplied && hasOriginalProfile && originalProfile >= 0) {
                 DolbyConstants.dlog(TAG, "Restoring original profile: $originalProfile")
                 dolbyRepository.setCurrentProfile(originalProfile)
                 
@@ -126,13 +132,14 @@ class AppProfileMonitorService : Service() {
                     DolbyConstants.dlog(TAG, "Profile restored successfully")
                 }
             } else {
-                DolbyConstants.dlog(TAG, "No valid original profile to restore (hasOriginal=$hasOriginalProfile, profile=$originalProfile)")
+                DolbyConstants.dlog(TAG, "No app profile active to restore (applied=$isAppProfileApplied, hasOriginal=$hasOriginalProfile, profile=$originalProfile)")
             }
             
             DolbyConstants.dlog(TAG, "Stopped monitoring foreground app")
         }
 
         hasOriginalProfile = false
+        isAppProfileApplied = false
         originalProfile = -1
         lastPackageName.set(null)
         lastEventQueryTime = 0
@@ -191,6 +198,16 @@ class AppProfileMonitorService : Service() {
                             
                             if (assignedProfile >= 0) {
                                 DolbyConstants.dlog(TAG, "Switching to profile $assignedProfile for $packageName")
+                                if (!isAppProfileApplied) {
+                                    // Remember what the user has now, not what was set when monitoring started
+                                    originalProfile = prefs.getString(DolbyConstants.PREF_PROFILE, "0")?.toIntOrNull() ?: 0
+                                    hasOriginalProfile = true
+                                    isAppProfileApplied = true
+                                    prefs.edit()
+                                        .putInt(PREF_ORIGINAL_PROFILE, originalProfile)
+                                        .putBoolean(PREF_APP_PROFILE_APPLIED, true)
+                                        .apply()
+                                }
                                 lastProfileChangeTime = System.currentTimeMillis()
                                 dolbyRepository.setCurrentProfile(assignedProfile)
                                 DolbyConstants.dlog(TAG, "App profile active - original profile remains: $originalProfile")
@@ -204,7 +221,7 @@ class AppProfileMonitorService : Service() {
                                     )
                                 }
                             } else {
-                                if (hasOriginalProfile && originalProfile >= 0) {
+                                if (isAppProfileApplied && hasOriginalProfile && originalProfile >= 0) {
                                     val currentProfile = prefs.getString(DolbyConstants.PREF_PROFILE, "0")?.toIntOrNull() ?: 0
                                     
                                     if (currentProfile != originalProfile) {
@@ -214,8 +231,10 @@ class AppProfileMonitorService : Service() {
                                     } else {
                                         DolbyConstants.dlog(TAG, "Already on original profile $originalProfile, no change needed")
                                     }
+                                    isAppProfileApplied = false
+                                    prefs.edit().putBoolean(PREF_APP_PROFILE_APPLIED, false).apply()
                                 } else {
-                                    DolbyConstants.dlog(TAG, "No original profile to restore (hasOriginal=$hasOriginalProfile, profile=$originalProfile)")
+                                    DolbyConstants.dlog(TAG, "No app profile active to restore (applied=$isAppProfileApplied, hasOriginal=$hasOriginalProfile, profile=$originalProfile)")
                                 }
                             }
                         } catch (e: Exception) {
@@ -298,6 +317,7 @@ class AppProfileMonitorService : Service() {
 
         private const val PREF_MONITORING_ENABLED = "app_profile_monitoring_enabled"
         private const val PREF_ORIGINAL_PROFILE = "app_profile_original_profile"
+        private const val PREF_APP_PROFILE_APPLIED = "app_profile_applied"
 
         const val ACTION_START_MONITORING = "org.lunaris.dolby.START_MONITORING"
         const val ACTION_STOP_MONITORING = "org.lunaris.dolby.STOP_MONITORING"
