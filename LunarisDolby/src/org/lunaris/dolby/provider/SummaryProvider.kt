@@ -57,7 +57,7 @@ class SummaryProvider : ContentProvider() {
 
     private fun getDolbySummary(): String {
         val context = context ?: return ""
-        return DolbyRepository(context).use { getDolbySummary(context, it) }
+        return DolbyRepository.acquire(context).use { getDolbySummary(context, it) }
     }
 
     private fun getDolbySummary(context: Context, repository: DolbyRepository): String {

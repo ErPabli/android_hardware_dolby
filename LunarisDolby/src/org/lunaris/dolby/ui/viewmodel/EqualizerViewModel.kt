@@ -26,7 +26,7 @@ import kotlin.math.roundToInt
 
 class EqualizerViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = DolbyRepository(application)
+    private val repository = DolbyRepository.acquire(application)
     private val context = application
     
     private val prefs: SharedPreferences = application.getSharedPreferences("autoeq_prefs", Context.MODE_PRIVATE)

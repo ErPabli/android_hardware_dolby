@@ -14,7 +14,7 @@ import org.lunaris.dolby.service.DolbyEffectService
 
 class DolbyTileService : TileService() {
 
-    private val repositoryDelegate = lazy { DolbyRepository(applicationContext) }
+    private val repositoryDelegate = lazy { DolbyRepository.acquire(applicationContext) }
     private val repository by repositoryDelegate
 
     override fun onStartListening() {

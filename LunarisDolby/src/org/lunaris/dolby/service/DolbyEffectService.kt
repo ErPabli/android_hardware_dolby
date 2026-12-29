@@ -118,7 +118,7 @@ class DolbyEffectService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        repository = DolbyRepository(this)
+        repository = DolbyRepository.acquire(this)
         deviceStateManager = DeviceStateManager(this)
 
         communicationBypassActive = isCommunicationMode(audioManager.mode)

@@ -20,7 +20,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-class DolbyRepository(private val context: Context) : AutoCloseable {
+/**
+ * Shared by the whole process: every client on session 0 takes control of the effect
+ * from the previous one, so there must be only one. Get it with [acquire] and release
+ * it with [close]; the effect is freed when the last user closes it.
+ */
+class DolbyRepository private constructor(private val context: Context) : AutoCloseable {
 
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private var dolbyEffect = createDolbyEffect()
@@ -31,13 +36,15 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
     private val _isOnSpeaker = MutableStateFlow(checkIsOnSpeaker())
     val isOnSpeaker: StateFlow<Boolean> = _isOnSpeaker.asStateFlow()
     
-    private val _currentProfile = MutableStateFlow(0)
+    private val _currentProfile = MutableStateFlow(readSavedProfile() ?: 0)
     val currentProfile: StateFlow<Int> = _currentProfile.asStateFlow()
 
     val stereoWideningSupported = context.resources.getBoolean(R.bool.dolby_stereo_widening_supported)
     val volumeLevelerSupported = context.resources.getBoolean(R.bool.dolby_volume_leveler_supported)
     
+    @Volatile
     private var isReleased = false
+    private var users = 0
     
     private var cachedPresets: List<EqualizerPreset>? = null
     private val presetCacheLock = Any()
@@ -141,6 +148,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun applySavedState() {
         if (isReleased) return
             checkEffect()
@@ -186,6 +194,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun getDolbyEnabled(): Boolean {
         if (shouldBypassDolbyProcessing()) {
             return defaultPrefs.getBoolean(DolbyConstants.PREF_ENABLE, true)
@@ -199,6 +208,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun setDolbyEnabled(enabled: Boolean) {
         if (isReleased) return
 
@@ -216,6 +226,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun getCurrentProfile(): Int {
         if (shouldBypassDolbyProcessing()) {
             return readSavedProfile() ?: _currentProfile.value
@@ -230,6 +241,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun setCurrentProfile(profile: Int) {
         if (isReleased) return
 
@@ -297,6 +309,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         defaultPrefs.edit().putString(DolbyConstants.PREF_BAND_MODE, mode.value).apply()
     }
 
+    @Synchronized
     fun getBassEnhancerEnabled(profile: Int): Boolean {
         val p = getProfilePrefs(profile)
         if (p.contains(DolbyConstants.PREF_BASS)) return p.getBoolean(DolbyConstants.PREF_BASS, false)
@@ -308,6 +321,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun setBassEnhancerEnabled(profile: Int, enabled: Boolean) {
         if (isReleased) return
         
@@ -330,6 +344,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         return prefs.getInt(DolbyConstants.PREF_BASS_CURVE, 0)
     }
 
+    @Synchronized
     fun setBassCurve(profile: Int, curve: Int) {
         if (isReleased) return
         
@@ -367,6 +382,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun setBassLevel(profile: Int, level: Int) {
         if (isReleased) return
         
@@ -428,6 +444,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         return prefs.getInt(DolbyConstants.PREF_TREBLE_LEVEL, 0)
     }
 
+    @Synchronized
     fun setTrebleLevel(profile: Int, level: Int) {
         if (isReleased) return
         
@@ -484,6 +501,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun getVolumeLevelerEnabled(profile: Int): Boolean {
         if (!volumeLevelerSupported) return false
         val p = getProfilePrefs(profile)
@@ -496,6 +514,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun setVolumeLevelerEnabled(profile: Int, enabled: Boolean) {
         if (!volumeLevelerSupported || isReleased) return
         
@@ -508,6 +527,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun getIeqPreset(profile: Int): Int {
         val p = getProfilePrefs(profile)
         p.getString(DolbyConstants.PREF_IEQ, null)?.toIntOrNull()?.let { return it }
@@ -519,6 +539,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun setIeqPreset(profile: Int, preset: Int) {
         if (isReleased) return
         
@@ -531,6 +552,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun getHeadphoneVirtualizerEnabled(profile: Int): Boolean {
         val p = getProfilePrefs(profile)
         if (p.contains(DolbyConstants.PREF_HP_VIRTUALIZER)) return p.getBoolean(DolbyConstants.PREF_HP_VIRTUALIZER, false)
@@ -542,6 +564,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun setHeadphoneVirtualizerEnabled(profile: Int, enabled: Boolean) {
         if (isReleased) return
         
@@ -554,6 +577,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun getSpeakerVirtualizerEnabled(profile: Int): Boolean {
         val p = getProfilePrefs(profile)
         if (p.contains(DolbyConstants.PREF_SPK_VIRTUALIZER)) return p.getBoolean(DolbyConstants.PREF_SPK_VIRTUALIZER, false)
@@ -565,6 +589,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun setSpeakerVirtualizerEnabled(profile: Int, enabled: Boolean) {
         if (isReleased) return
         
@@ -577,6 +602,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun getStereoWideningAmount(profile: Int): Int {
         if (!stereoWideningSupported) return 0
         val p = getProfilePrefs(profile)
@@ -589,6 +615,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun setStereoWideningAmount(profile: Int, amount: Int) {
         if (!stereoWideningSupported || isReleased) return
         
@@ -601,6 +628,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun getDialogueEnhancerEnabled(profile: Int): Boolean {
         val p = getProfilePrefs(profile)
         if (p.contains(DolbyConstants.PREF_DIALOGUE)) return p.getBoolean(DolbyConstants.PREF_DIALOGUE, false)
@@ -612,6 +640,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun setDialogueEnhancerEnabled(profile: Int, enabled: Boolean) {
         if (isReleased) return
         
@@ -624,6 +653,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun getDialogueEnhancerAmount(profile: Int): Int {
         val p = getProfilePrefs(profile)
         if (p.contains(DolbyConstants.PREF_DIALOGUE_AMOUNT)) return p.getInt(DolbyConstants.PREF_DIALOGUE_AMOUNT, 6)
@@ -635,6 +665,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun setDialogueEnhancerAmount(profile: Int, amount: Int) {
         if (isReleased) return
         
@@ -647,6 +678,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun getEqualizerGains(profile: Int, bandMode: BandMode): List<BandGain> {
         return try {
             val gains = dolbyEffect.getDapParameter(DsParam.GEQ_BAND_GAINS, profile)
@@ -662,6 +694,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun setEqualizerGains(profile: Int, bandGains: List<BandGain>, bandMode: BandMode) {
         if (isReleased) return
         
@@ -676,6 +709,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun getPresetName(profile: Int): String {
         return try {
             val gains = dolbyEffect.getDapParameter(DsParam.GEQ_BAND_GAINS, profile)
@@ -810,6 +844,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun resetProfile(profile: Int) {
         if (isReleased) return
         
@@ -822,6 +857,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
 
+    @Synchronized
     fun resetAllProfiles() {
         if (isReleased) return
         
@@ -919,6 +955,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         return prefs.getInt(DolbyConstants.PREF_MID_LEVEL, 0)
     }
 
+    @Synchronized
     fun setMidLevel(profile: Int, level: Int) {
         if (isReleased) return
         
@@ -975,6 +1012,7 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
         }
     }
     
+    @Synchronized
     private fun release() {
         if (!isReleased) {
             DolbyConstants.dlog(TAG, "Releasing repository resources")
@@ -988,12 +1026,26 @@ class DolbyRepository(private val context: Context) : AutoCloseable {
     }
     
     override fun close() {
-        release()
+        synchronized(instanceLock) {
+            if (users == 0 || --users > 0) return
+            instance = null
+            release()
+        }
     }
 
     companion object {
         private const val TAG = "DolbyRepository"
         private const val EFFECT_PRIORITY = 100
+
+        private val instanceLock = Any()
+        private var instance: DolbyRepository? = null
+
+        fun acquire(context: Context): DolbyRepository = synchronized(instanceLock) {
+            val repository = instance
+                ?: DolbyRepository(context.applicationContext).also { instance = it }
+            repository.users++
+            repository
+        }
 
         @Volatile
         private var communicationBypassForced = false
