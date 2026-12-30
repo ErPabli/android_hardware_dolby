@@ -90,12 +90,17 @@ class DolbyRepository private constructor(private val context: Context) : AutoCl
     }
 
     private fun shouldBypassDolbyProcessing(): Boolean {
-        return communicationBypassForced || isCommunicationMode()
+        return communicationBypassForced || ringtoneBypassActive || isCommunicationMode()
     }
 
     fun setCommunicationBypassActive(active: Boolean) {
         communicationBypassForced = active
         DolbyConstants.dlog(TAG, "Communication bypass active: $active")
+    }
+
+    fun setRingtoneBypassActive(active: Boolean) {
+        ringtoneBypassActive = active
+        DolbyConstants.dlog(TAG, "Ringtone bypass active: $active")
     }
 
     private fun restoreSavedProfileIfNeeded() {
@@ -174,7 +179,7 @@ class DolbyRepository private constructor(private val context: Context) : AutoCl
         if (runtimeEnabled) {
             restoreSavedProfileIfNeeded()
         } else if (savedEnabled) {
-            DolbyConstants.dlog(TAG, "Deferring Dolby restore while communication bypass is active")
+            DolbyConstants.dlog(TAG, "Deferring Dolby restore while a bypass is active")
         }
     }
 
@@ -1049,6 +1054,9 @@ class DolbyRepository private constructor(private val context: Context) : AutoCl
 
         @Volatile
         private var communicationBypassForced = false
+
+        @Volatile
+        private var ringtoneBypassActive = false
         
         private const val BASS_GAIN_MULTIPLIER = 1.4f
         private const val MID_GAIN_MULTIPLIER = 1.3f
