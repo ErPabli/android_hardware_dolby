@@ -37,12 +37,12 @@ class DolbyEffectService : Service() {
     private var hadActivePlayback = false
     private var communicationBypassActive = false
     private var deviceChangePendingDuringCommunication = false
-    private var ringtoneBypassActive = false
+    private var systemSoundBypassActive = false
 
-    private val restoreAfterRingtone = Runnable {
-        Log.d(TAG, "Ringtone ended, restoring Dolby state")
-        ringtoneBypassActive = false
-        repository.setRingtoneBypassActive(false)
+    private val restoreAfterSystemSound = Runnable {
+        Log.d(TAG, "System sound ended, restoring Dolby state")
+        systemSoundBypassActive = false
+        repository.setSystemSoundBypassActive(false)
         if (!communicationBypassActive) {
             repository.applySavedState()
         }
@@ -73,7 +73,7 @@ class DolbyEffectService : Service() {
     private val modeChangedListener = AudioManager.OnModeChangedListener { mode ->
         Log.d(TAG, "Audio mode changed: $mode")
         handler.removeCallbacks(restoreAfterCommunication)
-        updateRingtoneBypass(audioManager.activePlaybackConfigurations, mode)
+        updateSystemSoundBypass(audioManager.activePlaybackConfigurations, mode)
 
         if (isCommunicationMode(mode)) {
             enterCommunicationBypass()
@@ -111,7 +111,7 @@ class DolbyEffectService : Service() {
 
     private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
-            updateRingtoneBypass(configs, audioManager.mode)
+            updateSystemSoundBypass(configs, audioManager.mode)
 
             if (communicationBypassActive) {
                 Log.d(TAG, "Skipping playback-triggered Dolby restore during communication bypass")
@@ -154,25 +154,35 @@ class DolbyEffectService : Service() {
     }
 
     /**
-     * The effect lives in the output mix, which ringtones share with media, so the bass
-     * enhancer and the volume boost would also apply to them.
+     * The effect lives in the output mix, which system sounds share with media, so the bass
+     * enhancer and the volume boost would also apply to them. Ringtones and alarms always
+     * bypass it; shorter sounds only do so when no media is playing, to leave that untouched.
      */
-    private fun updateRingtoneBypass(configs: List<AudioPlaybackConfiguration>?, mode: Int) {
-        val ringtoneActive = mode == AudioManager.MODE_RINGTONE || configs?.any {
-            it.isActive &&
-                it.audioAttributes.usage == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
-        } == true
+    private fun shouldBypassForSystemSound(
+        configs: List<AudioPlaybackConfiguration>?,
+        mode: Int
+    ): Boolean {
+        if (mode == AudioManager.MODE_RINGTONE) return true
 
-        if (ringtoneActive) {
-            handler.removeCallbacks(restoreAfterRingtone)
-            if (!ringtoneBypassActive) {
-                Log.d(TAG, "Ringtone started, bypassing Dolby without changing user state")
-                ringtoneBypassActive = true
-                repository.setRingtoneBypassActive(true)
+        val activeUsages = configs.orEmpty()
+            .filter { it.isActive }
+            .map { it.audioAttributes.usage }
+
+        return activeUsages.any { it in PRIORITY_SOUND_USAGES } ||
+            (activeUsages.isNotEmpty() && activeUsages.all { it in SHORT_SOUND_USAGES })
+    }
+
+    private fun updateSystemSoundBypass(configs: List<AudioPlaybackConfiguration>?, mode: Int) {
+        if (shouldBypassForSystemSound(configs, mode)) {
+            handler.removeCallbacks(restoreAfterSystemSound)
+            if (!systemSoundBypassActive) {
+                Log.d(TAG, "System sound started, bypassing Dolby without changing user state")
+                systemSoundBypassActive = true
+                repository.setSystemSoundBypassActive(true)
                 repository.applySavedState()
             }
-        } else if (ringtoneBypassActive && !handler.hasCallbacks(restoreAfterRingtone)) {
-            handler.postDelayed(restoreAfterRingtone, RINGTONE_RESTORE_DELAY_MS)
+        } else if (systemSoundBypassActive && !handler.hasCallbacks(restoreAfterSystemSound)) {
+            handler.postDelayed(restoreAfterSystemSound, SYSTEM_SOUND_RESTORE_DELAY_MS)
         }
     }
 
@@ -315,7 +325,7 @@ class DolbyEffectService : Service() {
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         audioManager.unregisterAudioPlaybackCallback(playbackCallback)
         repository.setCommunicationBypassActive(false)
-        repository.setRingtoneBypassActive(false)
+        repository.setSystemSoundBypassActive(false)
         handler.removeCallbacksAndMessages(null)
         repository.close()
         Log.d(TAG, "Dolby effect service destroyed")
@@ -327,7 +337,21 @@ class DolbyEffectService : Service() {
         private const val TAG = "DolbyEffectService"
         private const val COMMUNICATION_RESTORE_DELAY_MS = 8_000L
         private const val COMMUNICATION_RESTORE_RETRY_MS = 1_000L
-        private const val RINGTONE_RESTORE_DELAY_MS = 500L
+        private const val SYSTEM_SOUND_RESTORE_DELAY_MS = 500L
+
+        private val PRIORITY_SOUND_USAGES = setOf(
+            AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
+            AudioAttributes.USAGE_ALARM
+        )
+        @Suppress("DEPRECATION")
+        private val SHORT_SOUND_USAGES = setOf(
+            AudioAttributes.USAGE_NOTIFICATION,
+            AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_REQUEST,
+            AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT,
+            AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_DELAYED,
+            AudioAttributes.USAGE_NOTIFICATION_EVENT,
+            AudioAttributes.USAGE_ASSISTANCE_SONIFICATION
+        )
 
         private val ATTRIBUTES_MEDIA = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
