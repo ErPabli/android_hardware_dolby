@@ -69,7 +69,8 @@ class DolbyRepository private constructor(private val context: Context) : AutoCl
                 DolbyConstants.dlog(TAG, "Lost audio effect control, recreating")
                 dolbyEffect.release()
                 dolbyEffect = createDolbyEffect()
-                dolbyEffect.dsOn = defaultPrefs.getBoolean(DolbyConstants.PREF_ENABLE, true)
+                dolbyEffect.dsOn = defaultPrefs.getBoolean(DolbyConstants.PREF_ENABLE, true) &&
+                    !shouldBypassDolbyProcessing()
                 if (!shouldBypassDolbyProcessing()) {
                     restoreSavedProfileIfNeeded()
                 }
@@ -90,7 +91,7 @@ class DolbyRepository private constructor(private val context: Context) : AutoCl
     }
 
     private fun shouldBypassDolbyProcessing(): Boolean {
-        return communicationBypassForced || ringtoneBypassActive || isCommunicationMode()
+        return communicationBypassForced || systemSoundBypassActive || isCommunicationMode()
     }
 
     fun setCommunicationBypassActive(active: Boolean) {
@@ -98,9 +99,9 @@ class DolbyRepository private constructor(private val context: Context) : AutoCl
         DolbyConstants.dlog(TAG, "Communication bypass active: $active")
     }
 
-    fun setRingtoneBypassActive(active: Boolean) {
-        ringtoneBypassActive = active
-        DolbyConstants.dlog(TAG, "Ringtone bypass active: $active")
+    fun setSystemSoundBypassActive(active: Boolean) {
+        systemSoundBypassActive = active
+        DolbyConstants.dlog(TAG, "System sound bypass active: $active")
     }
 
     private fun restoreSavedProfileIfNeeded() {
@@ -1056,7 +1057,7 @@ class DolbyRepository private constructor(private val context: Context) : AutoCl
         private var communicationBypassForced = false
 
         @Volatile
-        private var ringtoneBypassActive = false
+        private var systemSoundBypassActive = false
         
         private const val BASS_GAIN_MULTIPLIER = 1.4f
         private const val MID_GAIN_MULTIPLIER = 1.3f
